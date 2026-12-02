@@ -11,6 +11,80 @@ function Assert-SysWardEndpoint([uri]$Endpoint, [bool]$AllowHttp) {
     }
 }
 
+
+function Get-SysWardGitHubRedirect([uri]$Current, [uri]$Location, [string]$RepositoryPath, [string]$Asset) {
+    if (!$Location) { throw 'GitHub release redirect is missing its destination.' }
+    $next = [uri]::new($Current, $Location)
+    if ($next.Scheme -ne 'https' -or !$next.IsDefaultPort -or $next.UserInfo -or $next.Fragment) {
+        throw 'GitHub release redirect must use HTTPS on the default port.'
+    }
+    if ($Current.Host -eq 'github.com') {
+        if ($Current.AbsolutePath -eq "$RepositoryPath/releases/latest/download/$Asset") {
+            $tagged = '^{0}/releases/download/v[0-9]+\.[0-9]+\.[0-9]+/{1}$' -f
+                [regex]::Escape($RepositoryPath), [regex]::Escape($Asset)
+            if ($next.Host -eq 'github.com' -and !$next.Query -and $next.AbsolutePath -cmatch $tagged) {
+                return $next
+            }
+        } elseif ($next.Host -eq 'release-assets.githubusercontent.com' -and
+            $next.AbsolutePath.StartsWith('/github-production-release-asset/', [StringComparison]::Ordinal)) {
+            return $next
+        }
+    }
+    throw 'GitHub release redirect crossed an unexpected repository or asset host.'
+}
+
+function Receive-SysWardGitHubAsset([uri]$ReleaseBase, [string]$Asset, [string]$Destination, [int]$Timeout) {
+    $pattern = '^(?<repo>/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+)/releases/(latest/download|download/v[0-9]+\.[0-9]+\.[0-9]+(-canary)?)$'
+    Assert-SysWardEndpoint $ReleaseBase $false
+    if ($ReleaseBase.Host -ne 'github.com' -or !$ReleaseBase.IsDefaultPort -or $ReleaseBase.AbsolutePath -cnotmatch $pattern) {
+        throw 'Use a GitHub Windows release asset URL for the update channel.'
+    }
+    $repositoryPath = $Matches.repo
+    $current = [uri]("$($ReleaseBase.AbsoluteUri)/$Asset")
+    $taggedBase = $ReleaseBase
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $deadline = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($Timeout))
+    try {
+        for ($hop = 0; $hop -lt 3; $hop++) {
+            $response = $client.GetAsync($current, [Net.Http.HttpCompletionOption]::ResponseHeadersRead,
+                $deadline.Token).GetAwaiter().GetResult()
+            try {
+                if ([int]$response.StatusCode -in 301, 302, 303, 307, 308) {
+                    $current = Get-SysWardGitHubRedirect $current $response.Headers.Location $repositoryPath $Asset
+                    if ($current.Host -eq 'github.com') {
+                        $taggedBase = [uri]::new($current, '.')
+                        $taggedBase = [uri]($taggedBase.AbsoluteUri.TrimEnd('/'))
+                    }
+                    continue
+                }
+                if ([int]$response.StatusCode -ne 200) {
+                    throw ('GitHub release asset {0} returned HTTP {1}.' -f $Asset, [int]$response.StatusCode)
+                }
+                if ($taggedBase.AbsolutePath.EndsWith('/latest/download', [StringComparison]::Ordinal)) {
+                    throw 'GitHub did not resolve the latest release to a versioned tag.'
+                }
+                $body = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+                $file = [IO.File]::Open($Destination, [IO.FileMode]::CreateNew)
+                try {
+                    [void]$body.CopyToAsync($file, 81920, $deadline.Token).GetAwaiter().GetResult()
+                } finally {
+                    $file.Dispose()
+                }
+                return $taggedBase
+            } finally {
+                $response.Dispose()
+            }
+        }
+        throw 'GitHub release download exceeded the redirect limit.'
+    } finally {
+        $deadline.Dispose()
+        $client.Dispose()
+    }
+}
+
 function Initialize-SysWardRoot {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)

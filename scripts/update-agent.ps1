@@ -32,8 +32,14 @@ try {
         $manifestPath = Join-Path $download.FullName 'manifest.json'
         $signaturePath = Join-Path $download.FullName 'manifest.sig'
         $url = $config.UpdateUrl.TrimEnd('/')
-        Invoke-WebRequest "$url/manifest.json" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -OutFile $manifestPath
-        Invoke-WebRequest "$url/manifest.sig" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -OutFile $signaturePath
+        $github = ([uri]$url).Host -eq 'github.com'
+        if ($github) {
+            $releaseBase = Receive-SysWardGitHubAsset $url 'manifest.json' $manifestPath 30
+            $null = Receive-SysWardGitHubAsset $releaseBase 'manifest.sig' $signaturePath 30
+        } else {
+            Invoke-WebRequest "$url/manifest.json" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -OutFile $manifestPath
+            Invoke-WebRequest "$url/manifest.sig" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -OutFile $signaturePath
+        }
         $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
         $signature = [IO.File]::ReadAllBytes($signaturePath)
         $rsa = [Security.Cryptography.RSACng]::new()
@@ -60,6 +66,9 @@ try {
         if ($manifest.version -notmatch '^\d+\.\d+\.\d+$' -or $manifest.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
             throw 'The signed release manifest is invalid.'
         }
+        if ($github -and $releaseBase.Segments[-1] -notin "v$($manifest.version)", "v$($manifest.version)-canary") {
+            throw 'The GitHub release tag does not match the signed manifest version.'
+        }
         if ([version]$manifest.version -le [version]$currentVersion) {
             Write-UpdateStatus 'current' $currentVersion
             return
@@ -67,7 +76,11 @@ try {
 
         $file = "sysward-$($manifest.version)-win-x64.zip"
         $zip = Join-Path $download.FullName $file
-        Invoke-WebRequest "$url/$file" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 240 -OutFile $zip
+        if ($github) {
+            $null = Receive-SysWardGitHubAsset $releaseBase $file $zip 240
+        } else {
+            Invoke-WebRequest "$url/$file" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 240 -OutFile $zip
+        }
         if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $manifest.sha256) {
             throw 'The downloaded release does not match the signed SHA-256 hash.'
         }

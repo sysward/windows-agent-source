@@ -16,15 +16,28 @@ Compress-Archive -Path .\publish\* -DestinationPath .\sysward-win-x64.zip
 
 ## Install
 
-Set `SYSWARD_API_KEY` in the current session using your organization's SysWard enrollment key. Run the installer from an elevated PowerShell session.
+Download and extract `sysward-windows-installer.zip` from the [Windows agent releases](https://github.com/sysward/windows-agent-source/releases). Open an elevated Windows PowerShell session in the extracted directory. Set `SYSWARD_API_KEY` in that session using your organization's SysWard enrollment key.
 
 ```powershell
-.\scripts\install.ps1 -PackagePath .\sysward-win-x64.zip -ServerUrl https://sysward.com
+$package = Get-ChildItem .\sysward-*-win-x64.zip
+.\install.ps1 -PackagePath $package.FullName -ServerUrl https://sysward.com `
+  -UpdateUrl https://github.com/sysward/windows-agent-source/releases/latest/download `
+  -SigningKeyPath .\release-public-key.xml
 ```
 
-The installer runs the service as LocalSystem. To enable automatic agent updates, supply the HTTPS release channel with `-UpdateUrl` and its trusted RSA public key with `-SigningKeyPath`. The updater verifies the signed manifest and package hash before replacing the service. It restores the previous service if the replacement fails to start or check in.
+For an appliance, set `-ServerUrl` to its SysWard HTTPS address. To test a prerelease, use its versioned asset base, such as `https://github.com/sysward/windows-agent-source/releases/download/v1.0.7-canary`. Use the `latest/download` address for stable installations.
 
-To remove the service and update task, run `.\scripts\install.ps1 -Uninstall`. The installer retains enrollment settings and logs.
+The installer runs the service as LocalSystem. The updater checks at startup and every 30 minutes. It verifies the release manifest against the installed RSA public key and checks the package SHA-256 before replacing the service. It restores the previous service if the replacement fails to start or check in. For an existing installation, rerun the installer to replace its updater scripts and switch its update URL. You can also use `scripts\install.ps1` with a ZIP you built locally and omit both update options to install without automatic updates.
+
+To remove the service and update task, run `.\install.ps1 -Uninstall`. The installer retains enrollment settings and logs.
+
+## Publish releases
+
+Run **Build Windows candidate** on `main` with a new version. Save the workflow run ID, the x64 ZIP, and the SHA-256 in its candidate receipt. Use those exact bytes for QA.
+
+Run **Publish Windows release** on `main` with the run ID, approved digest, and `canary`. The GitHub `windows-release` environment authorizes the job to use the short-lived AWS signing role. The job verifies the candidate digest, signs its manifest with KMS, and publishes the versioned ZIP, metadata, and installer bundle as a prerelease.
+
+After qualifying the exact ZIP in the Windows release matrix and confirming an unattended canary upgrade and fresh check-in, run **Publish Windows release** with the same run ID and digest and select `stable`. The workflow checks the published canary ZIP digest before promoting the build.
 
 ## NuGet inventory
 
