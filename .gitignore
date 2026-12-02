@@ -1,0 +1,45 @@
+# Build outputs
+bin/
+obj/
+publish/
+publish-selfcontained/
+
+# IDE
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Rider
+.idea/
+*.sln.iml
+
+# NuGet
+*.nupkg
+**/packages/*
+!**/packages/build/
+*.nuget.props
+*.nuget.targets
+project.lock.json
+project.fragment.lock.json
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Logs
+logs/
+*.log
+
+# Local enrollment and signing files
+agent.json
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
