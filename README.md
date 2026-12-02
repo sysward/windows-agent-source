@@ -20,7 +20,8 @@ Download and extract `sysward-windows-installer.zip` from the [Windows agent rel
 
 ```powershell
 $package = Get-ChildItem .\sysward-*-win-x64.zip
-.\install.ps1 -PackagePath $package.FullName -ServerUrl https://sysward.com `
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 `
+  -PackagePath $package.FullName -ServerUrl https://sysward.com `
   -UpdateUrl https://github.com/sysward/windows-agent-source/releases/latest/download `
   -SigningKeyPath .\release-public-key.xml
 ```
