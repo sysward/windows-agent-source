@@ -124,6 +124,7 @@ jobs:
           }
           New-Item -ItemType Directory -Path installer | Out-Null
           ./candidate-source/scripts/build-release-installer.ps1 -PackagePath "candidate/$env:PACKAGE" -OutputPath installer/install-sysward.ps1
+          Copy-Item -LiteralPath installer/install-sysward.ps1 -Destination unsigned-installer.ps1
       - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
         with:
           client-id: ${{ vars.WINDOWS_AZURE_CLIENT_ID }}
@@ -145,6 +146,13 @@ jobs:
               [string]::IsNullOrWhiteSpace($env:EXPECTED_PUBLISHER) -or
               $signature.SignerCertificate.Subject -cne $env:EXPECTED_PUBLISHER) {
               throw 'The installer requires a timestamped signature from the configured SysWard publisher.'
+          }
+          $lineEndings = [char[]](13, 10)
+          $signed = Get-Content -LiteralPath installer/install-sysward.ps1 -Raw
+          $unsigned = (Get-Content -LiteralPath unsigned-installer.ps1 -Raw).TrimEnd($lineEndings)
+          $signatureStart = $signed.IndexOf('# SIG # Begin signature block', [StringComparison]::Ordinal)
+          if ($signatureStart -lt 0 -or $signed.Substring(0, $signatureStart).TrimEnd($lineEndings) -cne $unsigned) {
+              throw 'The signed installer differs from the approved installer body.'
           }
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         with:
