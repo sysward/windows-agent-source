@@ -10,7 +10,7 @@ function Write-UpdateStatus([string]$State, [string]$Detail) {
     }
 }
 
-$mutex = Enter-SysWardOperation
+$lock = Enter-SysWardOperation
 try {
     Restore-SysWardService
     $config = Get-Content -LiteralPath $SysWardConfig -Raw | ConvertFrom-Json
@@ -66,9 +66,7 @@ try {
         if ($manifest.version -notmatch '^\d+\.\d+\.\d+$' -or $manifest.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
             throw 'The signed release manifest is invalid.'
         }
-        if ($github -and $releaseBase.Segments[-1] -notin "v$($manifest.version)", "v$($manifest.version)-canary") {
-            throw 'The GitHub release tag does not match the signed manifest version.'
-        }
+        if ($github) { Assert-SysWardReleaseChannel $releaseBase $manifest }
         if ([version]$manifest.version -le [version]$currentVersion) {
             Write-UpdateStatus 'current' $currentVersion
             return
@@ -100,6 +98,5 @@ try {
     Write-UpdateStatus 'failed' $_.Exception.Message
     throw
 } finally {
-    $mutex.ReleaseMutex()
-    $mutex.Dispose()
+    $lock.Dispose()
 }

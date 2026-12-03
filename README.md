@@ -16,29 +16,35 @@ Compress-Archive -Path .\publish\* -DestinationPath .\sysward-win-x64.zip
 
 ## Install
 
-Download and extract `sysward-windows-installer.zip` from the [Windows agent releases](https://github.com/sysward/windows-agent-source/releases). Open an elevated Windows PowerShell session in the extracted directory. Set `SYSWARD_API_KEY` in that session using your organization's SysWard enrollment key.
+Download `install-sysward.ps1` from the [Windows agent releases](https://github.com/sysward/windows-agent-source/releases). Windows Authenticode covers the attached agent ZIP, installer and updater scripts, and update public key. Verify the installer in an elevated Windows PowerShell session before running it. Set `$expectedPublisher` to the publisher identity from your SysWard distribution instructions and `SYSWARD_API_KEY` to your organization's SysWard enrollment key.
 
 ```powershell
-$package = Get-ChildItem .\sysward-*-win-x64.zip
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 `
-  -PackagePath $package.FullName -ServerUrl https://sysward.com `
-  -UpdateUrl https://github.com/sysward/windows-agent-source/releases/latest/download `
-  -SigningKeyPath .\release-public-key.xml
+$signature = Get-AuthenticodeSignature -FilePath .\install-sysward.ps1
+if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+    [string]::IsNullOrWhiteSpace($expectedPublisher) -or
+    $signature.SignerCertificate.Subject -cne $expectedPublisher) {
+    throw 'The installer signature or publisher could not be verified.'
+}
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install-sysward.ps1 -ServerUrl https://sysward.com
 ```
 
-For an appliance, set `-ServerUrl` to its SysWard HTTPS address. To test a prerelease, use its versioned asset base, such as `https://github.com/sysward/windows-agent-source/releases/download/v1.0.7-canary`. Use the `latest/download` address for stable installations.
+For an appliance, set `-ServerUrl` to its SysWard HTTPS address. Stable installations default to the `latest/download` address. To test a signed prerelease, pass its versioned asset base with `-UpdateUrl`. The original 1.0.7 canary predates the Authenticode installer and signed channel metadata.
 
 The installer runs the service as LocalSystem. The updater checks at startup and every 30 minutes. It verifies the release manifest against the installed RSA public key and checks the package SHA-256 before replacing the service. It restores the previous service if the replacement fails to start or check in. For an existing installation, rerun the installer to replace its updater scripts and switch its update URL. You can also use `scripts\install.ps1` with a ZIP you built locally and omit both update options to install without automatic updates.
 
-To remove the service and update task, run `.\install.ps1 -Uninstall`. The installer retains enrollment settings and logs.
+To remove the service and update task, verify the same signed installer and run it with `-Uninstall`. The installer retains enrollment settings and logs.
 
 ## Publish releases
 
 Run **Build Windows candidate** on `main` with a new version. Save the workflow run ID, the x64 ZIP, and the SHA-256 in its candidate receipt. Use those exact bytes for QA.
 
-Run **Publish Windows release** on `main` with the run ID, approved digest, and `canary`. The GitHub `windows-release` environment authorizes the job to use the short-lived AWS signing role. The job verifies the candidate digest, signs its manifest with KMS, and publishes the versioned ZIP, metadata, and installer bundle as a prerelease.
+Run **Publish Windows release** on `main` with the run ID, approved digest, and `canary`. A separate GitHub reviewer must approve the `windows-release` deployment. The job authenticates to Microsoft Artifact Signing and AWS with OIDC, verifies the timestamped installer signature and expected publisher, signs the channel manifest with KMS, and publishes the approved ZIP and signed installer.
 
-After qualifying the exact ZIP in the Windows release matrix and confirming an unattended canary upgrade and fresh check-in, run **Publish Windows release** with the same run ID and digest and select `stable`. The workflow checks the published canary ZIP digest before promoting the build.
+After qualifying the exact ZIP in the Windows release matrix and confirming an unattended canary upgrade and fresh check-in, run **Publish Windows release** with the same run ID and digest and select `stable`. Supply the lab's signed `qa_receipt` and `qa_signature`. Stable publishing verifies that receipt against the checked-in lab public key and verifies the immutable canary ZIP digest before signing a stable manifest.
+
+Configure an Artifact Signing account and public-trust certificate profile before releasing. Set `WINDOWS_AZURE_CLIENT_ID`, `WINDOWS_AZURE_TENANT_ID`, `WINDOWS_AZURE_SUBSCRIPTION_ID`, `WINDOWS_SIGNING_ENDPOINT`, `WINDOWS_SIGNING_ACCOUNT`, `WINDOWS_SIGNING_CERTIFICATE_PROFILE`, and `WINDOWS_INSTALLER_PUBLISHER` in the release environment. The last value is the certificate's exact subject. Bind both cloud roles to the original repository, the `windows-release` environment, and `.github/workflows/windows-release.yml` dispatched on `main`.
+
+Use the deployment workflow for normal KMS signing. For emergency recovery, record the incident and approved ZIP digest, temporarily grant the recovery operator `kms:Sign` on the release key for the approved algorithm, and remove that grant after signing. Retain the KMS policy change and signing events from CloudTrail with the approved release record.
 
 ## NuGet inventory
 

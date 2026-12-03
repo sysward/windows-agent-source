@@ -81,7 +81,8 @@ def prepare(args, region, expected_sha):
 
         manifest = directory / "manifest.json"
         manifest.write_bytes(json.dumps(
-            {"version": args.version, "sha256": expected_sha}, separators=(",", ":")
+            {"version": args.version, "sha256": expected_sha, "channel": args.channel},
+            separators=(",", ":"),
         ).encode("utf-8"))
         result = aws_kms(region, "sign", "--key-id", args.key_arn, "--message",
                          f"fileb://{manifest}", "--message-type", "RAW",
@@ -105,6 +106,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--key-arn", required=True, help="immutable ARN of the approved AWS KMS key")
     parser.add_argument("--version", required=True)
+    parser.add_argument("--channel", required=True, choices=("canary", "stable"))
     parser.add_argument("--sha256", required=True, help="approved SHA-256 from candidate evidence")
     parser.add_argument("--package", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path, help="new directory for the signed bundle")
