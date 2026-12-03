@@ -16,6 +16,14 @@ on:
         required: true
         type: choice
         options: [canary, stable]
+      qa_receipt:
+        description: Base64 signed five-OS qualification receipt (stable)
+        required: false
+        type: string
+      qa_signature:
+        description: Base64 Ed25519 signature for the qualification receipt (stable)
+        required: false
+        type: string
 
 permissions: {}
 
@@ -30,8 +38,8 @@ concurrency:
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: windows-latest
+    timeout-minutes: 25
     environment: windows-release
     permissions:
       actions: read
@@ -51,6 +59,7 @@ jobs:
         run: |
           [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]]
           [[ "$APPROVED_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CHANNEL" == canary || "$CHANNEL" == stable ]]
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN")
           revision=$(jq -er '
             select(.path == ".github/workflows/windows-candidate.yml" and .event == "workflow_dispatch" and
@@ -68,6 +77,8 @@ jobs:
         id: candidate
         env:
           CANDIDATE_REVISION: ${{ steps.run.outputs.revision }}
+          WINDOWS_QA_RECEIPT: ${{ inputs.qa_receipt }}
+          WINDOWS_QA_SIGNATURE: ${{ inputs.qa_signature }}
         run: |
           receipt=$(jq -er 'select(.revision == env.CANDIDATE_REVISION and
             .runtime == "win-x64" and .sha256 == env.APPROVED_SHA256)' candidate/agent-candidate.json)
@@ -80,9 +91,13 @@ jobs:
           if [[ "$CHANNEL" == canary ]]; then
             tag="$tag-canary"
           else
+            python scripts/verify-release-qualification.py --run "$CANDIDATE_RUN" \
+              --revision "$CANDIDATE_REVISION" --version "$version" --sha256 "$APPROVED_SHA256" \
+              --public-key scripts/windows-qualification-public-key.pem
             canary=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag-canary")
             jq -e --arg package "$package" --arg digest "sha256:$APPROVED_SHA256" '
-              .prerelease and (.draft | not) and any(.assets[]; .name == $package and .digest == $digest)
+              .immutable and .prerelease and (.draft | not) and
+              any(.assets[]; .name == $package and .digest == $digest)
             ' <<< "$canary"
           fi
           if [[ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]]; then
@@ -94,28 +109,58 @@ jobs:
             echo "package=$package"
             echo "tag=$tag"
           } >> "$GITHUB_OUTPUT"
+      - name: Assemble the approved installer payload
+        shell: pwsh
+        env:
+          CANDIDATE_REVISION: ${{ steps.run.outputs.revision }}
+          PACKAGE: ${{ steps.candidate.outputs.package }}
+        run: |
+          git archive -o candidate-source.zip $env:CANDIDATE_REVISION scripts
+          if ($LASTEXITCODE) { throw 'Could not obtain the reviewed installer source.' }
+          Expand-Archive -LiteralPath candidate-source.zip -DestinationPath candidate-source
+          if ((Get-FileHash candidate-source/scripts/release-public-key.xml).Hash -ne
+              (Get-FileHash scripts/release-public-key.xml).Hash) {
+              throw 'The candidate installer must use the pinned update key.'
+          }
+          New-Item -ItemType Directory -Path installer | Out-Null
+          ./candidate-source/scripts/build-release-installer.ps1 -PackagePath "candidate/$env:PACKAGE" -OutputPath installer/install-sysward.ps1
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars.WINDOWS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.WINDOWS_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.WINDOWS_AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@1d365fec12862c4aa68fcac418143d73f0cea293 # v0
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          code-signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_CERTIFICATE_PROFILE }}
+          files: ${{ github.workspace }}\installer\install-sysward.ps1
+      - name: Verify the Authenticode signature and publisher
+        shell: powershell
+        env:
+          EXPECTED_PUBLISHER: ${{ vars.WINDOWS_INSTALLER_PUBLISHER }}
+        run: |
+          $signature = Get-AuthenticodeSignature -FilePath installer/install-sysward.ps1
+          if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+              [string]::IsNullOrWhiteSpace($env:EXPECTED_PUBLISHER) -or
+              $signature.SignerCertificate.Subject -cne $env:EXPECTED_PUBLISHER) {
+              throw 'The installer requires a timestamped signature from the configured SysWard publisher.'
+          }
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         with:
           role-to-assume: ${{ vars.WINDOWS_SIGNING_ROLE_ARN }}
           aws-region: us-east-1
           role-duration-seconds: 900
-      - name: Sign and assemble the release
+      - name: Sign the release manifest
         env:
           KEY_ARN: ${{ vars.WINDOWS_SIGNING_KEY_ARN }}
-          CANDIDATE_REVISION: ${{ steps.run.outputs.revision }}
           VERSION: ${{ steps.candidate.outputs.version }}
           PACKAGE: ${{ steps.candidate.outputs.package }}
         run: |
-          python3 scripts/sign-windows-channel-kms.py --key-arn "$KEY_ARN" \
-            --version "$VERSION" --sha256 "$APPROVED_SHA256" \
+          python scripts/sign-windows-channel-kms.py --key-arn "$KEY_ARN" \
+            --version "$VERSION" --channel "$CHANNEL" --sha256 "$APPROVED_SHA256" \
             --package "candidate/$PACKAGE" --output release
           cmp scripts/release-public-key.xml release/release-public-key.xml
-          mkdir installer
-          for script in install.ps1 agent-lifecycle.ps1 update-agent.ps1; do
-            git show "$CANDIDATE_REVISION:scripts/$script" > "installer/$script"
-          done
-          cp "release/$PACKAGE" release/release-public-key.xml installer/
-          (cd installer && zip -0 ../release/sysward-windows-installer.zip ./*)
       - name: Publish signed assets
         env:
           CANDIDATE_REVISION: ${{ steps.run.outputs.revision }}
@@ -131,10 +176,10 @@ jobs:
             echo
             echo "Agent ZIP SHA-256: $APPROVED_SHA256"
             echo
-            echo "Download sysward-windows-installer.zip and follow the repository installation instructions."
+            echo "Download install-sysward.ps1 and follow the repository installation instructions."
           } > release-notes.md
           gh release create "$TAG" --target "$CANDIDATE_REVISION" \
             --title "SysWard Windows $TAG" --notes-file release-notes.md "${settings[@]}" \
             "release/$PACKAGE" release/manifest.json release/manifest.sig \
-            release/sysward-windows-installer.zip
+            installer/install-sysward.ps1
           echo "[Windows release $TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"

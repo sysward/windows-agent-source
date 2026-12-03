@@ -85,6 +85,16 @@ function Receive-SysWardGitHubAsset([uri]$ReleaseBase, [string]$Asset, [string]$
     }
 }
 
+function Assert-SysWardReleaseChannel([uri]$ReleaseBase, [object]$Manifest) {
+    $tag = $ReleaseBase.Segments[-1]
+    $expected = if ($tag.EndsWith('-canary', [StringComparison]::Ordinal)) { 'canary' } else { 'stable' }
+    $expectedTag = "v$($Manifest.version)"
+    if ($expected -ceq 'canary') { $expectedTag += '-canary' }
+    if ($Manifest.channel -cne $expected -or $tag -cne $expectedTag) {
+        throw 'The signed release does not match the configured GitHub channel and release tag.'
+    }
+}
+
 function Initialize-SysWardRoot {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -106,18 +116,41 @@ function Initialize-SysWardRoot {
     Set-Acl -LiteralPath $SysWardRoot -AclObject $acl
 }
 
-function Enter-SysWardOperation {
-    $mutex = [Threading.Mutex]::new($false, 'Global\SysWardAgentOperations')
+function Enter-SysWardOperation([int]$TimeoutSeconds = 30) {
+    $directory = Get-Item -LiteralPath $SysWardRoot -Force
+    if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The SysWard installation directory must be a regular directory.'
+    }
+    $path = Join-Path $SysWardRoot 'operation.lock'
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        try {
+            return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        } catch [IO.IOException] {
+            if ([DateTime]::UtcNow -ge $deadline) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    } while ($true)
+}
+
+function Suspend-SysWardUpdater {
+    $task = Get-ScheduledTask -TaskName $SysWardTask -ErrorAction SilentlyContinue
+    if (!$task -or !$task.Settings.Enabled) { return }
+    Disable-ScheduledTask -TaskName $SysWardTask | Out-Null
     try {
-        $acquired = $mutex.WaitOne([TimeSpan]::FromSeconds(30))
-    } catch [Threading.AbandonedMutexException] {
-        $acquired = $true
+        $scheduler = New-Object -ComObject Schedule.Service
+        $scheduler.Connect()
+        $registered = $scheduler.GetFolder('\').GetTask($SysWardTask)
+        $deadline = [DateTime]::UtcNow.AddMinutes(3)
+        while ($registered.GetInstances(0).Count -gt 0) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The previous SysWard updater is still running.' }
+            Start-Sleep -Milliseconds 500
+        }
+    } catch {
+        Enable-ScheduledTask -TaskName $SysWardTask | Out-Null
+        throw
     }
-    if (!$acquired) {
-        $mutex.Dispose()
-        throw 'A SysWard installation or update job is already running.'
-    }
-    return $mutex
+    return $true
 }
 
 function Write-SysWardJson([string]$Path, [object]$Value) {

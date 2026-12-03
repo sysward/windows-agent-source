@@ -2,8 +2,7 @@ name: Build and test
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: ['**']
 
 permissions:
   contents: read
@@ -12,10 +11,10 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
       - name: Test
@@ -23,5 +22,11 @@ jobs:
       - name: Test the Windows PowerShell downloader
         shell: powershell
         run: ./scripts/test-release-download.ps1
+      - name: Test the stable qualification gate
+        shell: bash
+        run: python scripts/test-release-qualification.py
       - name: Build the self-contained x64 agent
-        run: dotnet publish SysWard.csproj -c Release -r win-x64 --self-contained
+        run: dotnet publish SysWard.csproj -c Release -r win-x64 --self-contained -o "$env:RUNNER_TEMP/published"
+      - name: Verify the Authenticode installer with a test certificate
+        shell: powershell
+        run: ./scripts/test-release-installer.ps1 -PublishedDirectory "$env:RUNNER_TEMP/published"
