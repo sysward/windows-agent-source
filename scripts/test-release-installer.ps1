@@ -6,6 +6,7 @@ $null = New-Item -ItemType Directory -Path $staging
 $certificate = $null
 try {
     $package = Join-Path $staging 'sysward-1.2.3-win-x64.zip'
+    Write-Output 'Packaging the published Windows agent.'
     Compress-Archive -Path (Join-Path $PublishedDirectory '*') -DestinationPath $package
     $installer = Join-Path $staging 'install-sysward.ps1'
     & (Join-Path $PSScriptRoot 'build-release-installer.ps1') -PackagePath $package -OutputPath $installer
@@ -18,7 +19,10 @@ try {
     $certificate = New-SelfSignedCertificate @certificateOptions
     $publicCert = Join-Path $staging 'ci.cer'
     Export-Certificate -Cert $certificate -FilePath $publicCert | Out-Null
-    Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+    Write-Output 'Trusting the ephemeral test certificate on the Windows CI runner.'
+    & certutil.exe -f -addstore Root $publicCert | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not trust the temporary CI certificate.' }
+    Write-Output 'Signing and validating the installer with Windows Authenticode.'
     $null = Set-AuthenticodeSignature -FilePath $installer -Certificate $certificate -HashAlgorithm SHA256
     $signature = Get-AuthenticodeSignature -FilePath $installer
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $certificate.Thumbprint) {
@@ -49,7 +53,7 @@ try {
 } finally {
     if ($certificate) {
         Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath "Cert:\CurrentUser\Root\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath "Cert:\LocalMachine\Root\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
     }
     Remove-Item -LiteralPath $staging -Recurse -Force
 }
