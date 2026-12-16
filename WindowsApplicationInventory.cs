@@ -21,7 +21,8 @@ internal sealed class WindowsApplicationInventory
     [JsonProperty("loaded_owners")] public HashSet<string> LoadedOwners { get; } = new(StringComparer.Ordinal);
     [JsonProperty("applications")] public List<WindowsApplication> Applications { get; } = [];
 
-    public static WindowsApplicationInventory Read()
+    // winGetUpgradeId is the catalog ID a WinGet upgrade job names, or null.
+    public static WindowsApplicationInventory Read(string? winGetUpgradeId = null)
     {
         var report = new WindowsApplicationInventory();
         string osArch = RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
@@ -41,7 +42,7 @@ internal sealed class WindowsApplicationInventory
         }
         report.MachineScan = ScanState(machineSources, views.Length);
         report.UserScan = ScanState(userSources, views.Length);
-        report.WinGet = WinGetInventory.Read(report);
+        report.WinGet = WinGetInventory.Read(report, winGetUpgradeId);
         report.DotNet = DotNetInventory.Read(report);
         report.MicrosoftSecurity = MicrosoftSecurityInventory.Read(views);
         return report;
