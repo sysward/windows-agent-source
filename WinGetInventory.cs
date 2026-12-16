@@ -53,39 +53,7 @@ internal sealed partial class WinGetInventory
                 return report;
             }
 
-            // The module can also return packaged apps. Require a matching
-            // machine uninstall registration before associating a catalog ID.
-            var machineApplications = applications.Applications.Where(app => app.Scope == "machine" && app.Version != null).ToArray();
-            var registrations = machineApplications.ToLookup(app => (app.Name.ToUpperInvariant(), app.Version!.ToUpperInvariant()));
-            var seen = new HashSet<(string, string, string)>();
-            foreach (var row in scan.Packages)
-            {
-                if (row.Id == null || !CatalogId().IsMatch(row.Id) || row.SourceId == null ||
-                    !SourceId().IsMatch(row.SourceId) || string.IsNullOrWhiteSpace(row.Name) ||
-                    string.IsNullOrWhiteSpace(row.Version) || row.Version.Length > 128)
-                    continue;
-                var matches = registrations[(row.Name.ToUpperInvariant(), row.Version.ToUpperInvariant())];
-                string catalogId = row.Id.ToUpperInvariant();
-                if (!matches.Any() && (catalogId is "7ZIP.7ZIP" or "MOZILLA.FIREFOX"))
-                    matches = machineApplications.Where(app => MatchesKnownRegistration(catalogId, app, row.Version));
-                if (!matches.Any())
-                    matches = MatchByProductCode(machineApplications, row.Codes, row.Version);
-                var distinct = matches.DistinctBy(app => (app.RegistrationId.ToUpperInvariant(), app.Architecture)).Take(2).ToArray();
-                if (distinct.Length != 1 || !seen.Add((row.Id.ToUpperInvariant(), row.SourceId, row.Version.ToUpperInvariant())))
-                    continue;
-                var app = distinct[0];
-                report.Packages.Add(new WinGetPackage(row.Id, row.SourceId, app.Version!, app.RegistrationId,
-                    app.Architecture, row.HasUpdate)
-                { CandidateVersion = SelectCandidate(row.HasUpdate, row.Candidate, row.Version) });
-            }
-            // An upgrade names a package by its catalog ID. Offer none for an
-            // ID that is installed more than once.
-            foreach (var group in report.Packages.GroupBy(package => package.Id, StringComparer.OrdinalIgnoreCase))
-            {
-                if (group.Count() > 1)
-                    foreach (var package in group)
-                        package.CandidateVersion = null;
-            }
+            report.Packages.AddRange(LinkPackages(scan.Packages, applications.Applications));
             report.InstalledScan = "complete";
         }
         catch (Exception ex)
@@ -93,6 +61,48 @@ internal sealed partial class WinGetInventory
             Serilog.Log.Warning("WinGet inventory failed ({FailureType})", ex.GetType().Name);
         }
         return report;
+    }
+
+    // Links the catalog packages of a scan to this machine's uninstall
+    // registrations and returns the ones linked to exactly one. A package
+    // carries a candidate version only when it can be offered as an upgrade.
+    internal static List<WinGetPackage> LinkPackages(IEnumerable<CatalogPackage> rows, IEnumerable<WindowsApplication> applications)
+    {
+        var packages = new List<WinGetPackage>();
+        // The module can also return packaged apps. Require a matching
+        // machine uninstall registration before associating a catalog ID.
+        var machineApplications = applications.Where(app => app.Scope == "machine" && app.Version != null).ToArray();
+        var registrations = machineApplications.ToLookup(app => (app.Name.ToUpperInvariant(), app.Version!.ToUpperInvariant()));
+        var seen = new HashSet<(string, string, string)>();
+        foreach (var row in rows)
+        {
+            if (row.Id == null || !CatalogId().IsMatch(row.Id) || row.SourceId == null ||
+                !SourceId().IsMatch(row.SourceId) || string.IsNullOrWhiteSpace(row.Name) ||
+                string.IsNullOrWhiteSpace(row.Version) || row.Version.Length > 128)
+                continue;
+            var matches = registrations[(row.Name.ToUpperInvariant(), row.Version.ToUpperInvariant())];
+            string catalogId = row.Id.ToUpperInvariant();
+            if (!matches.Any() && (catalogId is "7ZIP.7ZIP" or "MOZILLA.FIREFOX"))
+                matches = machineApplications.Where(app => MatchesKnownRegistration(catalogId, app, row.Version));
+            if (!matches.Any())
+                matches = MatchByProductCode(machineApplications, row.Codes, row.Version);
+            var distinct = matches.DistinctBy(app => (app.RegistrationId.ToUpperInvariant(), app.Architecture)).Take(2).ToArray();
+            if (distinct.Length != 1 || !seen.Add((row.Id.ToUpperInvariant(), row.SourceId, row.Version.ToUpperInvariant())))
+                continue;
+            var app = distinct[0];
+            packages.Add(new WinGetPackage(row.Id, row.SourceId, app.Version!, app.RegistrationId,
+                app.Architecture, row.HasUpdate)
+            { CandidateVersion = SelectCandidate(row.HasUpdate, row.Candidate, row.Version) });
+        }
+        // An upgrade names a package by its catalog ID. Offer none for an
+        // ID that is installed more than once.
+        foreach (var group in packages.GroupBy(package => package.Id, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Count() > 1)
+                foreach (var package in group)
+                    package.CandidateVersion = null;
+        }
+        return packages;
     }
 
     // Locates PowerShell 7 and the machine-wide WinGet module, and returns the
@@ -555,7 +565,7 @@ internal sealed partial class WinGetInventory
     [GeneratedRegex(@"^Mozilla Firefox(?: [0-9.]+)?(?: \(x(?:64|86)(?: [a-z-]+)?\))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FirefoxProductName();
 
-    private sealed record CatalogPackage(string? Id, string? Name, string? Version, string? SourceId, bool HasUpdate, string? Candidate,
+    internal sealed record CatalogPackage(string? Id, string? Name, string? Version, string? SourceId, bool HasUpdate, string? Candidate,
         List<string?>? Codes);
     private sealed record CatalogScan(int Count, List<CatalogPackage> Packages);
 }

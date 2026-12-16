@@ -27,6 +27,22 @@ public class Job
 }
 
 /// <summary>
+/// What a job asks the agent to do.
+/// </summary>
+internal enum JobRoute
+{
+    ChocolateyUpgrade,
+    WinGetUpgrade,
+    WindowsUpdateUpgrade,
+    Hold,
+    Unhold,
+    InstallAllUpdates,
+    InstallSecurityUpdates,
+    Reboot,
+    Unknown
+}
+
+/// <summary>
 /// Handles execution of jobs received from the SysWard server.
 /// </summary>
 public static class JobEngine
@@ -71,54 +87,56 @@ public static class JobEngine
         }
     }
 
+    private const string ChocolateyPrefix = "choco/";
+    private const string WinGetPrefix = "winget/";
+
+    /// <summary>
+    /// Names what a job asks this agent to do, from its type and, for an
+    /// upgrade, the prefix of its package name. Touches nothing on the host.
+    /// </summary>
+    internal static JobRoute Route(Job job) => job.JobType.ToLowerInvariant() switch
+    {
+        "upgrade-package" when job.PackageName.StartsWith(ChocolateyPrefix, StringComparison.Ordinal) => JobRoute.ChocolateyUpgrade,
+        "upgrade-package" when job.PackageName.StartsWith(WinGetPrefix, StringComparison.Ordinal) => JobRoute.WinGetUpgrade,
+        "upgrade-package" => JobRoute.WindowsUpdateUpgrade,
+        "hold-package" => JobRoute.Hold,
+        "unhold-package" => JobRoute.Unhold,
+        "install-all-updates" => JobRoute.InstallAllUpdates,
+        "install-security-updates" => JobRoute.InstallSecurityUpdates,
+        "reboot" => JobRoute.Reboot,
+        _ => JobRoute.Unknown
+    };
+
     /// <summary>
     /// Runs the job on this host and returns whether it succeeded. Posts
     /// nothing: RunJob reports the result.
     /// </summary>
     internal static bool Execute(Job job, out string? errorMessage)
     {
-        bool success = false;
         errorMessage = null;
-
-        switch (job.JobType.ToLowerInvariant())
+        switch (Route(job))
         {
-            case "upgrade-package":
-                const string chocolateyPrefix = "choco/";
-                const string winGetPrefix = "winget/";
-                if (job.PackageName.StartsWith(chocolateyPrefix, StringComparison.Ordinal))
-                    success = ChocolateyInventory.Upgrade(job.PackageName[chocolateyPrefix.Length..], job.PackageVersion, out errorMessage);
-                else if (job.PackageName.StartsWith(winGetPrefix, StringComparison.Ordinal))
-                    success = WinGetInventory.Upgrade(job.PackageName[winGetPrefix.Length..], job.PackageVersion, job.PackageSource, out errorMessage);
-                else
-                    success = UpgradePackage(job.PackageName, out errorMessage);
-                break;
-
-            case "hold-package":
-                success = HoldPackage(job.PackageName, out errorMessage);
-                break;
-
-            case "unhold-package":
-                success = UnholdPackage(job.PackageName, out errorMessage);
-                break;
-
-            case "install-all-updates":
-                success = InstallAllUpdates(out errorMessage);
-                break;
-
-            case "install-security-updates":
-                success = InstallSecurityUpdates(out errorMessage);
-                break;
-
-            case "reboot":
-                success = RebootSystem(out errorMessage);
-                break;
-
+            case JobRoute.ChocolateyUpgrade:
+                return ChocolateyInventory.Upgrade(job.PackageName[ChocolateyPrefix.Length..], job.PackageVersion, out errorMessage);
+            case JobRoute.WinGetUpgrade:
+                return WinGetInventory.Upgrade(job.PackageName[WinGetPrefix.Length..], job.PackageVersion, job.PackageSource, out errorMessage);
+            case JobRoute.WindowsUpdateUpgrade:
+                return UpgradePackage(job.PackageName, out errorMessage);
+            case JobRoute.Hold:
+                return HoldPackage(job.PackageName, out errorMessage);
+            case JobRoute.Unhold:
+                return UnholdPackage(job.PackageName, out errorMessage);
+            case JobRoute.InstallAllUpdates:
+                return InstallAllUpdates(out errorMessage);
+            case JobRoute.InstallSecurityUpdates:
+                return InstallSecurityUpdates(out errorMessage);
+            case JobRoute.Reboot:
+                return RebootSystem(out errorMessage);
             default:
                 errorMessage = $"Unknown job type: {job.JobType}";
                 Console.WriteLine(errorMessage);
-                break;
+                return false;
         }
-        return success;
     }
 
     /// <summary>
