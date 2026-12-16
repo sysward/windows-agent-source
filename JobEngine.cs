@@ -18,6 +18,12 @@ public class Job
 
     [JsonProperty("package_version")]
     public string PackageVersion { get; set; } = "";
+
+    // The WinGet source the server saw the version offered from when the job
+    // was queued: the fingerprint this agent reported. A server from before
+    // the field sends none.
+    [JsonProperty("package_source")]
+    public string? PackageSource { get; set; }
 }
 
 /// <summary>
@@ -66,49 +72,63 @@ public static class JobEngine
     }
 
     /// <summary>
+    /// Runs the job on this host and returns whether it succeeded. Posts
+    /// nothing: RunJob reports the result.
+    /// </summary>
+    internal static bool Execute(Job job, out string? errorMessage)
+    {
+        bool success = false;
+        errorMessage = null;
+
+        switch (job.JobType.ToLowerInvariant())
+        {
+            case "upgrade-package":
+                const string chocolateyPrefix = "choco/";
+                const string winGetPrefix = "winget/";
+                if (job.PackageName.StartsWith(chocolateyPrefix, StringComparison.Ordinal))
+                    success = ChocolateyInventory.Upgrade(job.PackageName[chocolateyPrefix.Length..], job.PackageVersion, out errorMessage);
+                else if (job.PackageName.StartsWith(winGetPrefix, StringComparison.Ordinal))
+                    success = WinGetInventory.Upgrade(job.PackageName[winGetPrefix.Length..], job.PackageVersion, job.PackageSource, out errorMessage);
+                else
+                    success = UpgradePackage(job.PackageName, out errorMessage);
+                break;
+
+            case "hold-package":
+                success = HoldPackage(job.PackageName, out errorMessage);
+                break;
+
+            case "unhold-package":
+                success = UnholdPackage(job.PackageName, out errorMessage);
+                break;
+
+            case "install-all-updates":
+                success = InstallAllUpdates(out errorMessage);
+                break;
+
+            case "install-security-updates":
+                success = InstallSecurityUpdates(out errorMessage);
+                break;
+
+            case "reboot":
+                success = RebootSystem(out errorMessage);
+                break;
+
+            default:
+                errorMessage = $"Unknown job type: {job.JobType}";
+                Console.WriteLine(errorMessage);
+                break;
+        }
+        return success;
+    }
+
+    /// <summary>
     /// Executes a single job.
     /// </summary>
     public static void RunJob(Job job, string baseUrl, string apiKey)
     {
         try
         {
-            bool success = false;
-            string? errorMessage = null;
-
-            switch (job.JobType.ToLowerInvariant())
-            {
-                case "upgrade-package":
-                    const string chocolateyPrefix = "choco/";
-                    success = job.PackageName.StartsWith(chocolateyPrefix, StringComparison.Ordinal)
-                        ? ChocolateyInventory.Upgrade(job.PackageName[chocolateyPrefix.Length..], job.PackageVersion, out errorMessage)
-                        : UpgradePackage(job.PackageName, out errorMessage);
-                    break;
-
-                case "hold-package":
-                    success = HoldPackage(job.PackageName, out errorMessage);
-                    break;
-
-                case "unhold-package":
-                    success = UnholdPackage(job.PackageName, out errorMessage);
-                    break;
-
-                case "install-all-updates":
-                    success = InstallAllUpdates(out errorMessage);
-                    break;
-
-                case "install-security-updates":
-                    success = InstallSecurityUpdates(out errorMessage);
-                    break;
-
-                case "reboot":
-                    success = RebootSystem(out errorMessage);
-                    break;
-
-                default:
-                    errorMessage = $"Unknown job type: {job.JobType}";
-                    Console.WriteLine(errorMessage);
-                    break;
-            }
+            bool success = Execute(job, out string? errorMessage);
 
             // Post result back to server
             if (success)
