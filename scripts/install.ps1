@@ -12,8 +12,10 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'agent-lifecycle.ps1')
 Initialize-SysWardRoot
-$mutex = Enter-SysWardOperation
+$lock = Enter-SysWardOperation
+$resumeUpdater = $false
 try {
+    $resumeUpdater = Suspend-SysWardUpdater
     Restore-SysWardService
     if ($Uninstall) {
         if (Get-ScheduledTask -TaskName $SysWardTask -ErrorAction SilentlyContinue) {
@@ -25,6 +27,7 @@ try {
             if ($LASTEXITCODE) { throw 'Could not unregister the SysWard service.' }
         }
         Write-Output 'SysWard service and update task removed.'
+        $resumeUpdater = $false
         return
     }
 
@@ -83,8 +86,12 @@ try {
     } elseif (Get-ScheduledTask -TaskName $SysWardTask -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $SysWardTask -Confirm:$false
     }
+    $resumeUpdater = $false
     Write-Output "SysWard $($package.Version) is installed and checked in."
 } finally {
-    $mutex.ReleaseMutex()
-    $mutex.Dispose()
+    try {
+        if ($resumeUpdater) { Enable-ScheduledTask -TaskName $SysWardTask | Out-Null }
+    } finally {
+        $lock.Dispose()
+    }
 }
