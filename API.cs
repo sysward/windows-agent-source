@@ -219,6 +219,9 @@ internal class SystemUpdates
 
 internal class AgentData
 {
+    [JsonProperty("crypto_inventory", NullValueHandling = NullValueHandling.Ignore)]
+    public CryptoInventory? Crypto { get; } = CryptoInventory.Read();
+
     [JsonProperty("checkin_kind", NullValueHandling = NullValueHandling.Ignore)]
     public string? CheckinKind { get; init; }
 

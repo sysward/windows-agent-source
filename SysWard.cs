@@ -318,6 +318,7 @@ static class SysWard
             // Real system data without Windows Updates
             var systemData = new
             {
+                crypto_inventory = CryptoInventory.Read(),
                 operating_system = new
                 {
                     uid = uid,
