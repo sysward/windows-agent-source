@@ -3,7 +3,7 @@ using Newtonsoft.Json;
 
 namespace SysWard;
 
-// Report only exact algorithm matches. RestSharp does not expose the negotiated TLS group.
+// Report only exact algorithm matches.
 internal sealed class CryptoInventory
 {
     [JsonProperty("ssh_kex", NullValueHandling = NullValueHandling.Ignore)]
@@ -18,46 +18,57 @@ internal sealed class CryptoInventory
     private static readonly string[] Exchanges =
         ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"];
 
-    internal static CryptoInventory? Read() => Parse(
-        Query("ssh.exe", "-Q", "kex"), Query("ssh.exe", "-Q", "key"), Query("sshd.exe", "-T"));
+    // The existing bounded process runner drains both streams and stops timed-out reads.
+    internal static CryptoInventory? Read() => Read(File.Exists,
+        start => WinGetInventory.RunProcess(start, 1000, true, 100, 65536));
 
-    private static string? Query(string program, params string[] args)
+    internal static CryptoInventory? Read(Func<string, bool> exists,
+        Func<ProcessStartInfo, WinGetInventory.ScriptResult> run)
     {
-        try
+        string? Query(string program, params string[] args)
         {
-            // Never resolve an executable through the service's PATH or a user profile.
-            var directory = Path.Combine(Environment.SystemDirectory, "OpenSSH");
-            var executable = Path.Combine(directory, program);
-            if (!File.Exists(executable)) return null;
-            var start = new ProcessStartInfo(executable)
+            try
             {
-                WorkingDirectory = directory,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            foreach (var argument in args) start.ArgumentList.Add(argument);
-            var result = WinGetInventory.RunProcess(start, 1000, true, 100, 65536);
-            return result.TimedOut || result.Overflowed || result.ExitCode != 0 ? null : result.Output;
+                var directory = Path.Combine(Environment.SystemDirectory, "OpenSSH");
+                var executable = Path.Combine(directory, program);
+                if (!exists(executable)) return null;
+                var start = new ProcessStartInfo(executable)
+                {
+                    WorkingDirectory = directory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                foreach (var argument in args) start.ArgumentList.Add(argument);
+                var result = run(start);
+                return result.TimedOut || result.Overflowed || result.ExitCode != 0 ? null : result.Output;
+            }
+            catch (Exception)
+            {
+                // Missing tools and local policy failures cannot invalidate a check-in.
+                return null;
+            }
         }
-        catch (Exception)
-        {
-            // Missing tools and local policy failures cannot invalidate a check-in.
-            return null;
-        }
+
+        return Parse(Query("ssh.exe", "-Q", "kex"), Query("ssh.exe", "-Q", "key"), Query("sshd.exe", "-T"));
     }
 
     internal static CryptoInventory? Parse(string? exchange, string? keys, string? server)
     {
-        const string prefix = "kexalgorithms ";
-        var line = server?.Split('\n', StringSplitOptions.TrimEntries)
-            .FirstOrDefault(value => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        string? serverGroups = null;
+        foreach (var line in (server ?? "").Split('\n', StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split(new[] { ' ', '\t' }, 2, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 2 || !parts[0].Equals("kexalgorithms", StringComparison.OrdinalIgnoreCase)) continue;
+            serverGroups = parts[1];
+            break;
+        }
         var report = new CryptoInventory
         {
             ClientExchange = Match(exchange, Exchanges),
             SigningKey = Match(keys, ["ssh-mldsa44-ed25519", "mldsa44-ed25519"]),
-            ServerExchange = Match(line?[prefix.Length..], Exchanges)
+            ServerExchange = Match(serverGroups, Exchanges)
         };
         return report.ClientExchange == null && report.SigningKey == null && report.ServerExchange == null
             ? null : report;
@@ -67,6 +78,7 @@ internal sealed class CryptoInventory
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         var tokens = value.Split(new[] { ' ', ',', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0) return null;
         return tokens.Intersect(names, StringComparer.OrdinalIgnoreCase).Any() ? "supported" : "absent";
     }
 }
