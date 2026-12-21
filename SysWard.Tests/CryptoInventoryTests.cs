@@ -1,3 +1,5 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
 using Newtonsoft.Json.Linq;
 
 namespace SysWard.Tests;
@@ -16,7 +18,7 @@ public class CryptoInventoryTests
     }
 
     [Fact]
-    public void ReportsOnlyLabelsForExactMatches()
+    public void DistinguishesExactMatchesFromSimilarNames()
     {
         var report = CryptoInventory.Parse("mlkem768x25519-sha256\r\n", "ssh-mldsa44-ed25519-test",
             "hostkey private-path\r\nkexalgorithms curve25519-sha256,sntrup761x25519-sha512@openssh.com\r\n");
@@ -69,5 +71,32 @@ public class CryptoInventoryTests
         Assert.Equal("supported", mixed?.ClientExchange);
         Assert.Equal("supported", mixed?.SigningKey);
         Assert.Equal("supported", mixed?.ServerExchange);
+    }
+
+    [Fact]
+    public void CheckInContractIncludesOptionalCryptoReport()
+    {
+        // Inspect the same Newtonsoft contract as the service without running a Windows Update scan.
+        var contract = Assert.IsType<JsonObjectContract>(new DefaultContractResolver().ResolveContract(typeof(AgentData)));
+        var field = Assert.Single(contract.Properties, p => p.PropertyName == "crypto_inventory");
+        Assert.Equal(nameof(AgentData.Crypto), field.UnderlyingName);
+        Assert.True(field.Readable);
+        Assert.False(field.Ignored);
+        Assert.Equal(NullValueHandling.Ignore, field.NullValueHandling);
+        Assert.Equal(typeof(CryptoInventory), field.PropertyType);
+    }
+
+    [Fact]
+    public void SystemOpenSshCollectionAllowsMissingComponents()
+    {
+        var report = CryptoInventory.Read();
+        if (report == null) return;
+        var json = JObject.FromObject(report);
+        Assert.NotEmpty(json.Properties());
+        foreach (var property in json.Properties())
+        {
+            Assert.Contains(property.Name, new[] { "ssh_kex", "ssh_key", "ssh_server" });
+            Assert.Contains((string?)property.Value, new[] { "supported", "absent" });
+        }
     }
 }

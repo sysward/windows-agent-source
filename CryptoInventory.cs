@@ -3,7 +3,7 @@ using Newtonsoft.Json;
 
 namespace SysWard;
 
-// Report only exact algorithm matches.
+// A listed algorithm is supported. An unlisted algorithm is absent. A failed query leaves the field empty.
 internal sealed class CryptoInventory
 {
     [JsonProperty("ssh_kex", NullValueHandling = NullValueHandling.Ignore)]
@@ -18,7 +18,7 @@ internal sealed class CryptoInventory
     private static readonly string[] Exchanges =
         ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"];
 
-    // The existing bounded process runner drains both streams and stops timed-out reads.
+    // Collect local OpenSSH capabilities without sending command output or key material.
     internal static CryptoInventory? Read() => Read(File.Exists,
         start => WinGetInventory.RunProcess(start, 1000, true, 100, 65536));
 
