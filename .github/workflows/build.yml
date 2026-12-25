@@ -31,3 +31,5 @@ jobs:
       - name: Verify the Authenticode installer with a test certificate
         shell: powershell
         run: ./scripts/test-release-installer.ps1 -PublishedDirectory "$env:RUNNER_TEMP/published"
+      - name: Test the separate staging probe
+        run: dotnet test SysWard.Tests/SysWard.Tests.csproj -p:StagingPilot=true --filter FullyQualifiedName~StagingPilotTests

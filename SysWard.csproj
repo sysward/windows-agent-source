@@ -10,7 +10,14 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(StagingPilot)' == 'true'">
+    <AssemblyName>SysWard.StagingPilot</AssemblyName>
+    <DefineConstants>$(DefineConstants);STAGING_PILOT</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
+    <Compile Remove="Program.cs" Condition="'$(StagingPilot)' == 'true'" />
+    <Compile Remove="StagingPilot.cs" Condition="'$(StagingPilot)' != 'true'" />
     <!-- Exclude test project directory from main project compilation -->
     <Compile Remove="SysWard.Tests/**" />
     <EmbeddedResource Remove="SysWard.Tests/**" />

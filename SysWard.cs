@@ -252,6 +252,9 @@ static class SysWard
     /// </summary>
     private static RestClient CreateClient(string baseUrl)
     {
+#if STAGING_PILOT
+        return StagingPilot.CreateClient(baseUrl);
+#else
         var options = new RestClientOptions(baseUrl)
         {
             ThrowOnAnyError = false,
@@ -259,6 +262,7 @@ static class SysWard
         };
 
         return new RestClient(options, configureSerialization: s => s.UseNewtonsoftJson());
+#endif
     }
 
     /// <summary>
@@ -281,14 +285,19 @@ static class SysWard
     /// </summary>
     public static void TestConnection()
     {
-        var (baseUrl, apiKey) = AgentConfiguration.Load(service: false);
+        TestConnection(AgentConfiguration.Load(service: false));
+    }
+
+    internal static bool TestConnection(AgentConfiguration configuration)
+    {
+        var (baseUrl, apiKey) = configuration;
 
         Console.WriteLine($"Server URL: {baseUrl}");
 
         if (string.IsNullOrEmpty(apiKey))
         {
             Console.WriteLine("\nError: SYSWARD_API_KEY environment variable is not set.");
-            return;
+            return false;
         }
 
         // Get real machine UID
@@ -306,6 +315,7 @@ static class SysWard
         var pingResult = Ping(baseUrl, apiKey, uid);
         Console.WriteLine($"Ping: {(pingResult ? "SUCCESS" : "FAILED")}");
 
+        bool accepted = false;
         // Test check-in with real system data (but no Windows Update query - that needs admin)
         Console.WriteLine("\nTesting check-in with system data...");
         try
@@ -339,6 +349,7 @@ static class SysWard
 
             request.AddJsonBody(systemData);
             var response = client.Execute(request);
+            accepted = response.IsSuccessful;
 
             Console.WriteLine($"Status: {response.StatusCode}");
             if (!string.IsNullOrEmpty(response.Content))
@@ -364,6 +375,7 @@ static class SysWard
         }
 
         Console.WriteLine("\nConnection test complete.");
+        return pingResult && accepted && jobs != null;
     }
 
     private static string GetOsName()

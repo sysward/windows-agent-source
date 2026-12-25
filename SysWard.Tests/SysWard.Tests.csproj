@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <DefineConstants Condition="'$(StagingPilot)' == 'true'">$(DefineConstants);STAGING_PILOT</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
