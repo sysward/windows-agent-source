@@ -37,6 +37,13 @@ try {
     }
     if ($UpdateUrl) { Assert-SysWardEndpoint $UpdateUrl $AllowInsecureHttp }
 
+    $enrolled = Test-SysWardManifestEnrollment $PSScriptRoot
+    $installedKey = Join-Path $SysWardRoot 'manifest-key.txt'
+    if (!$enrolled -and (Test-Path -LiteralPath $installedKey) -and
+        (Test-SysWardManifestEnrollment $SysWardRoot)) {
+        throw 'This installer cannot remove an enrolled Windows update key.'
+    }
+
     $oldConfig = if (Test-Path -LiteralPath $SysWardConfig) {
         Get-Content -LiteralPath $SysWardConfig -Raw
     }
@@ -76,7 +83,10 @@ try {
         }
         throw
     }
-    foreach ($file in 'agent-lifecycle.ps1', 'update-agent.ps1') {
+    $files = @('agent-lifecycle.ps1')
+    if ($enrolled) { $files += 'verify-manifest.exe' }
+    $files += @('manifest-key.txt', 'update-agent.ps1')
+    foreach ($file in $files) {
         $source = Join-Path $PSScriptRoot $file
         $destination = Join-Path $SysWardRoot $file
         if ($source -ne $destination) { Copy-Item -LiteralPath $source -Destination $destination -Force }

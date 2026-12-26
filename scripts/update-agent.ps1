@@ -62,6 +62,16 @@ try {
             $rsa.Dispose()
         }
 
+        if (Test-SysWardManifestEnrollment $SysWardRoot) {
+            $proof = Join-Path $download.FullName 'manifest.mldsa'
+            if ($github) {
+                $null = Receive-SysWardGitHubAsset $releaseBase 'manifest.mldsa' $proof 30
+            } else {
+                Invoke-WebRequest "$url/manifest.mldsa" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -OutFile $proof
+            }
+            Assert-SysWardManifestSignature $SysWardRoot $manifestPath $proof
+        }
+
         $manifest = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
         if ($manifest.version -notmatch '^\d+\.\d+\.\d+$' -or $manifest.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
             throw 'The signed release manifest is invalid.'

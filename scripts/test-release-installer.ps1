@@ -36,7 +36,7 @@ try {
     [IO.File]::WriteAllBytes($bundle, [Convert]::FromBase64String($Matches[1]))
     $payload = Join-Path $staging 'payload'
     Expand-Archive -LiteralPath $bundle -DestinationPath $payload
-    foreach ($name in 'install.ps1', 'agent-lifecycle.ps1', 'update-agent.ps1', 'release-public-key.xml') {
+    foreach ($name in 'install.ps1', 'agent-lifecycle.ps1', 'update-agent.ps1', 'release-public-key.xml', 'manifest-key.txt') {
         if ((Get-FileHash (Join-Path $payload $name)).Hash -ne (Get-FileHash (Join-Path $PSScriptRoot $name)).Hash) {
             throw 'The signed installer asset has an unexpected script or public key.'
         }

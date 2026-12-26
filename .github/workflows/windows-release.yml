@@ -16,6 +16,10 @@ on:
         required: true
         type: choice
         options: [canary, stable]
+      manifest_signature:
+        description: Offline ML-DSA-65 signature in base64 for an enrolled channel
+        required: false
+        type: string
       qa_receipt:
         description: Base64 signed five-OS qualification receipt (stable)
         required: false
@@ -46,6 +50,7 @@ jobs:
       contents: write
       id-token: write
     env:
+      GOTOOLCHAIN: go1.27.4
       GH_TOKEN: ${{ github.token }}
       CANDIDATE_RUN: ${{ inputs.candidate_run }}
       APPROVED_SHA256: ${{ inputs.approved_sha256 }}
@@ -122,6 +127,9 @@ jobs:
               (Get-FileHash scripts/release-public-key.xml).Hash) {
               throw 'The candidate installer must use the pinned update key.'
           }
+          $trust = [IO.File]::ReadAllText((Resolve-Path scripts/manifest-key.txt).Path).TrimEnd()
+          $candidateTrust = [IO.File]::ReadAllText((Resolve-Path candidate-source/scripts/manifest-key.txt).Path).TrimEnd()
+          if ($trust -cne $candidateTrust) { throw 'The installer and publisher must use the same manifest key.' }
           New-Item -ItemType Directory -Path installer | Out-Null
           ./candidate-source/scripts/build-release-installer.ps1 -PackagePath "candidate/$env:PACKAGE" -OutputPath installer/install-sysward.ps1
           Copy-Item -LiteralPath installer/install-sysward.ps1 -Destination unsigned-installer.ps1
@@ -169,12 +177,24 @@ jobs:
             --version "$VERSION" --channel "$CHANNEL" --sha256 "$APPROVED_SHA256" \
             --package "candidate/$PACKAGE" --output release
           cmp scripts/release-public-key.xml release/release-public-key.xml
+      - name: Verify the offline signature against the RSA-signed manifest
+        shell: pwsh
+        env:
+          WINDOWS_MANIFEST_SIGNATURE: ${{ inputs.manifest_signature }}
+        run: ./scripts/prepare-manifest-signature.ps1 -ReleaseDirectory "$PWD/release"
       - name: Publish signed assets
         env:
           CANDIDATE_REVISION: ${{ steps.run.outputs.revision }}
           TAG: ${{ steps.candidate.outputs.tag }}
           PACKAGE: ${{ steps.candidate.outputs.package }}
         run: |
+          proof=()
+          if [[ -f release/manifest.mldsa ]]; then
+            proof=(release/manifest.mldsa)
+          elif [[ $(tr -d '\r' < scripts/manifest-key.txt) != unenrolled ]]; then
+            echo "::error::The offline signature is missing."
+            exit 1
+          fi
           settings=(--latest)
           if [[ "$CHANNEL" == canary ]]; then
             settings=(--prerelease --latest=false)
@@ -189,5 +209,5 @@ jobs:
           gh release create "$TAG" --target "$CANDIDATE_REVISION" \
             --title "SysWard Windows $TAG" --notes-file release-notes.md "${settings[@]}" \
             "release/$PACKAGE" release/manifest.json release/manifest.sig \
-            installer/install-sysward.ps1
+            installer/install-sysward.ps1 "${proof[@]}"
           echo "[Windows release $TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"

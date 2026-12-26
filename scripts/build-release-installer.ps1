@@ -14,8 +14,24 @@ if (Test-Path -LiteralPath $destination) { throw 'Choose a new installer output 
 $staging = Join-Path ([IO.Path]::GetTempPath()) ('sysward-installer-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $staging
 try {
-    $payload = 'install.ps1', 'agent-lifecycle.ps1', 'update-agent.ps1', 'release-public-key.xml' |
+    $payload = 'install.ps1', 'agent-lifecycle.ps1', 'update-agent.ps1', 'release-public-key.xml', 'manifest-key.txt' |
         ForEach-Object { Join-Path $PSScriptRoot $_ }
+    $pin = Join-Path $PSScriptRoot 'manifest-key.txt'
+    if ([IO.File]::ReadAllText($pin) -cnotmatch '\Aunenrolled(\r?\n)?\z') {
+        $tool = Join-Path $staging 'verify-manifest.exe'
+        Push-Location (Join-Path $PSScriptRoot 'manifest')
+        try {
+            & go build -trimpath -o $tool ./verify
+            if ($LASTEXITCODE) { throw 'Could not build the Windows manifest verifier.' }
+        } finally {
+            Pop-Location
+        }
+        $status = & $tool $pin
+        if ($LASTEXITCODE -ne 0 -or $status -cne 'ML-DSA-65 key') {
+            throw 'Invalid Windows manifest key.'
+        }
+        $payload += $tool
+    }
     $archive = Join-Path $staging 'installer.zip'
     Compress-Archive -LiteralPath ($payload + $package.FullName) -DestinationPath $archive -CompressionLevel NoCompression
     $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($archive), [Base64FormattingOptions]::InsertLineBreaks)

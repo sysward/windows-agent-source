@@ -282,3 +282,24 @@ function Register-SysWardUpdater {
     Register-ScheduledTask -TaskName $SysWardTask -Action $action -Trigger @($regular, $startup) -Settings $settings -User 'SYSTEM' -RunLevel Highest -Force |
         Out-Null
 }
+
+function Test-SysWardManifestEnrollment([string]$Directory) {
+    $path = Join-Path $Directory 'manifest-key.txt'
+    $pin = [IO.File]::ReadAllText($path)
+    if ($pin -cmatch '\Aunenrolled(\r?\n)?\z') { return $false }
+    $tool = Join-Path $Directory 'verify-manifest.exe'
+    $status = & $tool $path
+    if ($LASTEXITCODE -ne 0 -or $status -cne 'ML-DSA-65 key') {
+        throw 'The installed ML-DSA-65 trust file is invalid.'
+    }
+    return $true
+}
+
+function Assert-SysWardManifestSignature([string]$Directory, [string]$Manifest, [string]$Signature) {
+    $tool = Join-Path $Directory 'verify-manifest.exe'
+    $pin = Join-Path $Directory 'manifest-key.txt'
+    $status = & $tool $pin $Manifest $Signature
+    if ($LASTEXITCODE -ne 0 -or $status -cne 'ML-DSA-65 verified') {
+        throw 'The ML-DSA-65 signature on the Windows manifest failed verification.'
+    }
+}

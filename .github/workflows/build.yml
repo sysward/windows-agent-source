@@ -23,6 +23,11 @@ jobs:
       - name: Test the Windows PowerShell downloader
         shell: powershell
         run: ./scripts/test-release-download.ps1
+      - name: Test both Windows manifest policies
+        shell: powershell
+        env:
+          GOTOOLCHAIN: go1.27.4
+        run: ./scripts/test-manifest-signature.ps1
       - name: Test the stable qualification gate
         shell: bash
         run: python scripts/test-release-qualification.py
