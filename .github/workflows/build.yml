@@ -28,6 +28,9 @@ jobs:
         run: python scripts/test-release-qualification.py
       - name: Build the self-contained x64 agent
         run: dotnet publish SysWard.csproj -c Release -r win-x64 --self-contained -o "$env:RUNNER_TEMP/published"
+      - name: Test TLS with the published client and a temporary loopback listener
+        shell: powershell
+        run: ./scripts/test-hosted-tls.ps1 -PublishedDirectory "$env:RUNNER_TEMP/published"
       - name: Verify the Authenticode installer with a test certificate
         shell: powershell
         run: ./scripts/test-release-installer.ps1 -PublishedDirectory "$env:RUNNER_TEMP/published"
