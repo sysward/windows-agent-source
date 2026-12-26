@@ -53,3 +53,21 @@ Add a `NuGetArtifacts` list to the installed agent's `agent.json` and restart th
 ## License
 
 This repository is source-available. See [LICENSE.md](LICENSE.md) for the commercial-use restriction.
+
+## Test the published Windows TLS client
+
+Use the .NET 10 SDK on Windows with a trusted local build.
+Set `$published` to the directory that contains the published SysWard DLLs.
+Run the test from the repository root.
+
+```powershell
+./scripts/test-hosted-tls.ps1 -PublishedDirectory $published
+```
+
+The offline test uses the HTTP client from the published agent.
+It starts a temporary loopback listener and tests rejection of an untrusted certificate.
+It does not install a trust anchor or load an enrollment.
+
+For an additional public request to the hosted edge, add `-Hosted`.
+The command reports the TLS version and key exchange for that request only.
+It does not report the negotiation of the running service.

@@ -66,7 +66,11 @@ var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA2
 var names = new SubjectAlternativeNameBuilder();
 names.AddIpAddress(IPAddress.Loopback);
 request.CertificateExtensions.Add(names.Build());
-using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+using var temporary = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+// Schannel needs a key container while the loopback server runs.
+// Import the fixture in memory with automatic cleanup on disposal.
+using var cert = X509CertificateLoader.LoadPkcs12(temporary.Export(X509ContentType.Pfx), null,
+    X509KeyStorageFlags.UserKeySet);
 using var listener = new TcpListener(IPAddress.Loopback, 0);
 listener.Start();
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
