@@ -53,3 +53,60 @@ Add a `NuGetArtifacts` list to the installed agent's `agent.json` and restart th
 ## License
 
 This repository is source-available. See [LICENSE.md](LICENSE.md) for the commercial-use restriction.
+
+## Add a second signature to Windows updates
+
+The current channel uses the exact line `unenrolled` in `scripts/manifest-key.txt`.
+It keeps the existing Authenticode installer and RSA manifest signature.
+An enrolled installer adds a trusted ML-DSA-65 key and verifier.
+The updater requires both signatures on the same manifest before it downloads the ZIP.
+The manifest covers the Windows version, channel and ZIP digest.
+The new signature does not replace Authenticode or the lab approval for stable releases.
+
+### Prepare trust
+
+Use an offline Unix computer with Go 1.27 and the reviewed source.
+Keep an independent 32-byte random seed in an owner-only file.
+Set `SEED_PATH` to that file on the offline machine.
+Never send the seed to GitHub.
+
+```sh
+cd scripts/manifest
+go build -o sign-windows ./sign
+./sign-windows -seed "$SEED_PATH" -public
+```
+
+Authenticate the public output through an independent channel.
+Put only that public line in `scripts/manifest-key.txt` before you build the candidate.
+Keep a trusted installer and the current key available for recovery.
+The installer includes the verifier and public key in its Authenticode payload.
+The offline signer stays outside the installer.
+
+### Sign a candidate
+
+On the offline machine, review the candidate version and approved ZIP digest.
+Set `VERSION` and `ZIP_SHA256` to those values.
+Run the signer from the preceding step.
+
+```sh
+./sign-windows -seed "$SEED_PATH" -version "$VERSION" -sha256 "$ZIP_SHA256" -channel canary
+```
+
+Use the Base64 output for `manifest_signature` in **Publish Windows release**.
+The workflow tests it against the exact bytes from the RSA signing step.
+After lab qualification, sign again with `-channel stable`.
+A canary signature cannot authorize the stable channel.
+
+### Enroll or recover a machine
+
+Compare the same active agents before and after every installation or rollback.
+Use the signed installer to enroll each machine.
+A ZIP update alone leaves the installed verifier unchanged.
+An older updater continues to require only RSA until enrollment.
+Do not claim fleet coverage from publication alone.
+
+If a signature fails, keep the installed service and review the channel and both signatures.
+If the verifier or key is missing, restore it with the trusted enrolled installer.
+For a code rollback, publish a higher version with the approved earlier code and both signatures.
+Keep the original key active until you coordinate a new signed installation.
+This release supports one active ML-DSA-65 key at a time.

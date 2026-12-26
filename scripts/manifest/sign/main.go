@@ -15,15 +15,18 @@ import (
 	"github.com/sysward/windows-agent-source/manifest"
 )
 
-func run() error {
-	seedPath := flag.String("seed", "", "private 32-byte seed file on the offline signer")
-	public := flag.Bool("public", false, "export the public key only")
+func run(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("sign", flag.ContinueOnError)
+	seedPath := flags.String("seed", "", "private 32-byte seed file on the offline signer")
+	public := flags.Bool("public", false, "export the public key only")
 	var r manifest.Release
-	flag.StringVar(&r.Version, "version", "", "approved release version")
-	flag.StringVar(&r.SHA256, "sha256", "", "approved ZIP digest")
-	flag.StringVar(&r.Channel, "channel", "", "canary or stable")
-	flag.Parse()
-	if flag.NArg() != 0 || (*public && r != (manifest.Release{})) {
+	flags.StringVar(&r.Version, "version", "", "approved release version")
+	flags.StringVar(&r.SHA256, "sha256", "", "approved ZIP digest")
+	flags.StringVar(&r.Channel, "channel", "", "canary or stable")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || (*public && r != (manifest.Release{})) {
 		return errors.New("select either public export or release signing")
 	}
 	f, err := os.Open(*seedPath)
@@ -44,7 +47,7 @@ func run() error {
 		return err
 	}
 	if *public {
-		fmt.Println(base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()))
+		fmt.Fprintln(out, base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()))
 		return nil
 	}
 	raw, err := r.Encode()
@@ -59,12 +62,12 @@ func run() error {
 	if err != nil || manifest.Verify(key.PublicKey(), raw, sig) != nil {
 		return errors.New("signature failed validation")
 	}
-	fmt.Println(base64.StdEncoding.EncodeToString(sig))
+	fmt.Fprintln(out, base64.StdEncoding.EncodeToString(sig))
 	return nil
 }
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
